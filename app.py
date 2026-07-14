@@ -1,3 +1,5 @@
+import re
+from flask import flash
 from flask import Flask, render_template, request, redirect, url_for, session
 import bcrypt
 from database import get_user
@@ -7,7 +9,7 @@ from datetime import datetime
 
 
 app = Flask(__name__)
-app.secret_key = "aadhaar_vault_secret_key"
+app.config.from_object("config")
 
 
 @app.route("/")
@@ -35,6 +37,7 @@ def login():
             ):
                 session["username"] = username
                 session["role"] = user["role"]
+                session.permanent = True
 
                 insert_audit_log(
                     username,
@@ -44,7 +47,8 @@ def login():
 
                 return redirect(url_for("dashboard"))
 
-        return "Invalid Username or Password"
+        flash("Invalid Username or Password.", "danger")
+        return redirect(url_for("login"))
 
     return render_template("login.html")
 
@@ -54,15 +58,7 @@ def dashboard():
     if "username" not in session:
         return redirect(url_for("login"))
 
-    return """
-    <h2>Aadhaar Secure Vault</h2>
-
-    <a href="/store">Store Aadhaar</a><br><br>
-
-    <a href="/retrieve">Retrieve Aadhaar</a><br><br>
-
-    <a href="/logout">Logout</a>
-    """
+    return render_template("dashboard.html")
 
 @app.route("/store", methods=["GET", "POST"])
 def store():
@@ -75,6 +71,16 @@ def store():
         name = request.form["name"]
         aadhaar = request.form["aadhaar"]
 
+        # Name validation
+        if not name.strip():
+            flash("Name cannot be empty.", "danger")
+            return redirect(url_for("store"))
+
+        # Aadhaar validation
+        if not re.fullmatch(r"\d{12}", aadhaar):
+            flash("Aadhaar must contain exactly 12 digits.", "danger")
+            return redirect(url_for("store"))
+
         token = store_aadhaar(name, aadhaar)
 
         insert_audit_log(
@@ -83,22 +89,10 @@ def store():
             datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         )
 
-        return f"""
-        <h2>Aadhaar Stored Successfully! ✅</h2>
-
-        <p><strong>Your Retrieval Token:</strong></p>
-
-        <h1>{token}</h1>
-
-        <p style="color:red;">
-        Please save this token carefully.
-        You will need it to retrieve the Aadhaar later.
-        </p>
-
-        <br>
-
-        <a href="/dashboard">Back to Dashboard</a>
-        """
+        return render_template(
+            "success.html",
+            token=token
+        )
 
     return render_template("store.html")
 
@@ -111,6 +105,10 @@ def retrieve():
     if request.method == "POST":
 
         token = request.form["token"]
+
+        if not token.startswith("AV-"):
+            flash("Invalid token format.", "danger")
+            return redirect(url_for("retrieve"))
 
         result = retrieve_aadhaar(token)
 
@@ -127,19 +125,10 @@ def retrieve():
             datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         )
 
-        return f"""
-        <h2>Aadhaar Retrieved Successfully</h2>
-
-        <p><strong>Name:</strong> {result['name']}</p>
-
-        <p><strong>Aadhaar:</strong> {result['aadhaar']}</p>
-
-        <p><strong>Stored On:</strong> {result['timestamp']}</p>
-
-        <br>
-
-        <a href="/dashboard">Back to Dashboard</a>
-        """
+        return render_template(
+            "retrieve_result.html",
+            result=result
+        )
 
     return render_template("retrieve.html")
 
